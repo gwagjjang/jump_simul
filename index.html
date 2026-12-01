@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>게임 점프 물리 시뮬레이터</title>
+  <style>
+    /* 기본 색상 및 네온 테마 변수 */
+    :root {
+      --bg-deep: #070b14;
+      --bg-panel: #0d1526;
+      --bg-card: #121d33;
+      --primary: #2E77C8;
+      --primary-glow: rgba(46, 119, 200, 0.55);
+      --accent-cyan: #38bdf8;
+      --accent-pink: #f43f5e;
+      --accent-amber: #fbbf24;
+      --text-main: #f1f5f9;
+      --text-sub: #94a3b8;
+      --border-neon: rgba(46, 119, 200, 0.45);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: var(--bg-deep);
+      background-image: 
+        radial-gradient(circle at 50% 0%, rgba(46, 119, 200, 0.16) 0%, transparent 60%),
+        linear-gradient(to bottom, #070b14, #0a101f);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+      line-height: 1.5;
+      overflow-x: hidden;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    /* 전체 컨테이너 (390px 모바일에서도 가로 스크롤 방지) */
+    .app-container {
+      width: 100%;
+      max-width: 920px;
+      padding: 16px 14px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* 네온 테두리 패널 공통 */
+    .neon-panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-neon);
+      border-radius: 14px;
+      box-shadow: 0 0 18px rgba(46, 119, 200, 0.15), inset 0 0 12px rgba(46, 119, 200, 0.08);
+      padding: 14px 16px;
+    }
+
+    /* 헤더 영역 */
+    .header-box {
+      border-left: 4px solid var(--primary);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .header-title-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    h1 {
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #fff;
+      text-shadow: 0 0 10px var(--primary-glow);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge-neon {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(46, 119, 200, 0.22);
+      border: 1px solid var(--primary);
+      color: #7dd3fc;
+      letter-spacing: 0.04em;
+    }
+
+    /* 두 줄 설명 */
+    .intro-desc {
+      font-size: 0.88rem;
+      color: #cbd5e1;
+      line-height: 1.48;
+    }
+
+    /* 캔버스 게임 뷰포트 */
+    .stage-wrapper {
+      position: relative;
+      padding: 0;
+      overflow: hidden;
+      border: 1.5px solid var(--primary);
+      box-shadow: 0 0 24px rgba(46, 119, 200, 0.3);
+      background: #060a12;
+      user-select: none;
+      touch-action: manipulation;
+    }
+
+    canvas#simCanvas {
+      display: block;
+      width: 100%;
+      height: 290px;
+      cursor: pointer;
+    }
+
+    @media (min-width: 640px) {
+      canvas#simCanvas {
+        height: 340px;
+      }
+    }
+
+    /* 화면 위 실시간 HUD (최고 높이 / 체공 시간) */
+    .hud-overlay {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+      gap: 8px;
+    }
+
+    .hud-metrics {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .metric-pill {
+      background: rgba(9, 14, 26, 0.82);
+      backdrop-filter: blur(4px);
+      border: 1px solid rgba(46, 119, 200, 0.6);
+      border-radius: 10px;
+      padding: 6px 11px;
+      box-shadow: 0 0 12px rgba(46, 119, 200, 0.25);
+    }
+
+    .metric-label {
+      font-size: 0.7rem;
+      color: var(--text-sub);
+      display: block;
+    }
+
+    .metric-value {
+      font-size: 1.05rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: #38bdf8;
+      text-shadow: 0 0 8px rgba(56, 189, 248, 0.5);
+    }
+
+    .metric-value.amber {
+      color: #fbbf24;
+      text-shadow: 0 0 8px rgba(251, 191, 36, 0.45);
+    }
+
+    .hud-hint {
+      background: rgba(46, 119, 200, 0.25);
+      border: 1px solid rgba(125, 211, 252, 0.45);
+      color: #e0f2fe;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 8px;
+      text-align: right;
+    }
+
+    /* 액션 및 프리셋 툴바 */
+    .toolbar-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    @media (min-width: 640px) {
+      .toolbar-grid {
+        grid-template-columns: 1.2fr 1fr;
+        align-items: center;
+      }
+    }
+
+    .preset-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .group-title {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--text-sub);
+      margin-right: 4px;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid rgba(46, 119, 200, 0.5);
+      background: var(--bg-card);
+      color: var(--text-main);
+      font-size: 0.84rem;
+      font-weight: 700;
+      padding: 8px 13px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .btn:hover {
+      border-color: var(--accent-cyan);
+      box-shadow: 0 0 12px var(--primary-glow);
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn.active {
+      background: var(--primary);
+      border-color: #7dd3fc;
+      color: #ffffff;
+      box-shadow: 0 0 14px var(--primary-glow);
+    }
+
+    .action-group {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+    }
+
+    @media (min-width: 640px) {
+      .action-group {
+        justify-content: flex-end;
+      }
+    }
+
+    .btn-jump-mobile {
+      background: linear-gradient(135deg, #2E77C8, #1d4ed8);
+      border-color: #60a5fa;
+      color: #fff;
+      box-shadow: 0 0 14px rgba(46, 119, 200, 0.5);
+      flex: 1;
+      min-width: 115px;
+    }
+
+    .btn-save {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(52, 211, 153, 0.6);
+      color: #6ee7b7;
+    }
+
+    .btn-save:hover {
+      background: rgba(16, 185, 129, 0.28);
+      border-color: #34d399;
+      box-shadow: 0 0 12px rgba(16, 185, 129, 0.35);
+    }
+
+    /* 슬라이더 컨트롤 그리드 */
+    .sliders-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    @media (min-width: 640px) {
+      .sliders-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 14px 20px;
+      }
+    }
+
+    .control-item {
+      background: var(--bg-card);
+      border: 1px solid rgba(46, 119, 200, 0.28);
+      border-radius: 11px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .control-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.85rem;
+    }
+
+    .control-name {
+      font-weight: 700;
+      color: #e2e8f0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .control-val {
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: #7dd3fc;
+      background: rgba(46, 119, 200, 0.2);
+      padding: 1px 8px;
+      border-radius: 6px;
+      font-size: 0.82rem;
+    }
+
+    .control-sub {
+      font-size: 0.74rem;
+      color: var(--text-sub);
+    }
+
+    /* 커스텀 네온 레인지 슬라이더 */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      background: #1e293b;
+      border-radius: 999px;
+      outline: none;
+      margin: 4px 0;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 10px var(--primary), 0 0 4px #38bdf8;
+      cursor: pointer;
+      transition: transform 0.1s;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 10px var(--primary);
+      cursor: pointer;
+    }
+
+    /* 계산식 보기 접기(Details) */
+    details.formula-box {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-neon);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    details.formula-box summary {
+      padding: 12px 16px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: #93c5fd;
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+
+    details.formula-box summary::-webkit-details-marker {
+      display: none;
+    }
+
+    details.formula-box summary::after {
+      content: "▼ 펼치기";
+      font-size: 0.76rem;
+      color: var(--text-sub);
+    }
+
+    details.formula-box[open] summary::after {
+      content: "▲ 접기";
+    }
+
+    .formula-content {
+      padding: 0 16px 14px;
+      border-top: 1px solid rgba(46, 119, 200, 0.25);
+      font-size: 0.82rem;
+      color: #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 12px;
+    }
+
+    .code-block {
+      background: #070b14;
+      border: 1px solid rgba(46, 119, 200, 0.35);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.79rem;
+      color: #7dd3fc;
+      line-height: 1.6;
+      overflow-x: auto;
+    }
+
+    /* 토스트 알림 메시지 */
+    .toast-msg {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: rgba(13, 21, 38, 0.95);
+      border: 1px solid #38bdf8;
+      color: #f0f9ff;
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      box-shadow: 0 0 18px rgba(46, 119, 200, 0.6);
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.25s ease;
+      z-index: 50;
+      white-space: nowrap;
+    }
+
+    .toast-msg.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* 맨 아래 AI 안내 문구 */
+    footer.ai-footer {
+      text-align: center;
+      font-size: 0.74rem;
+      color: #64748b;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+
+  <main class="app-container">
+    <!-- 1. 상단 소개 배너 (두 줄 설명 포함) -->
+    <header class="neon-panel header-box">
+      <div class="header-title-row">
+        <h1>
+          <!-- SVG 네온 점프 아이콘 -->
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19h16" />
+            <path d="M6 15c2-7 10-7 12 0" stroke-dasharray="3 2" />
+            <rect x="10" y="5" width="4" height="4" rx="1" fill="#2E77C8" />
+          </svg>
+          게임 점프 물리 시뮬레이터
+        </h1>
+        <span class="badge-neon">2D PLATFORMER LAB</span>
+      </div>
+      <p class="intro-desc">
+        중력·점프 힘·공중 조작 등 5가지 핵심 수치를 바꿔 보며 플랫포머 게임 특유의 「점프 손맛」이 어떻게 달라지는지 눈으로 확인합니다.<br>
+        화면이나 스페이스바를 길게·짧게 눌러 장애물을 뛰어넘고, 점선 궤적과 최고 높이·체공 시간을 바로 비교해 보세요.
+      </p>
+    </header>
+
+    <!-- 2. 2D 캔버스 시뮬레이션 무대 -->
+    <section class="neon-panel stage-wrapper" id="stageContainer" aria-label="점프 시뮬레이션 화면">
+      <div class="hud-overlay">
+        <div class="hud-metrics">
+          <div class="metric-pill">
+            <span class="metric-label">최고 높이</span>
+            <span class="metric-value" id="hudMaxHeight">0.00 m</span>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-label">체공 시간</span>
+            <span class="metric-value amber" id="hudAirTime">0.00 초</span>
+          </div>
+        </div>
+        <div class="hud-hint" id="hudHint">
+          Space / 화면 누르기: 점프<br>
+          <span style="font-size:0.68rem; color:#93c5fd;">떼면 높이가 낮아집니다</span>
+        </div>
+      </div>
+      <canvas id="simCanvas"></canvas>
+    </section>
+
+    <!-- 3. 프리셋 & 점프/저장 단추 영역 -->
+    <section class="neon-panel toolbar-grid">
+      <div class="preset-group" role="group" aria-label="물리 프리셋 선택">
+        <span class="group-title">손맛 프리셋:</span>
+        <button type="button" class="btn" data-preset="floaty">둥실둥실</button>
+        <button type="button" class="btn" data-preset="heavy">묵직함</button>
+        <button type="button" class="btn active" data-preset="snappy">경쾌함</button>
+      </div>
+      <div class="action-group">
+        <button type="button" class="btn btn-jump-mobile" id="btnJumpTouch">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19V5M5 12l7-7 7 7"/>
+          </svg>
+          점프 실행
+        </button>
+        <button type="button" class="btn" id="btnResetTrail" title="궤적 지우기">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5"/>
+          </svg>
+          초기화
+        </button>
+        <button type="button" class="btn btn-save" id="btnSavePng">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          카드 그림 저장 (PNG)
+        </button>
+      </div>
+    </section>
+
+    <!-- 4. 5가지 물리 슬라이더 조작 패널 -->
+    <section class="neon-panel sliders-grid" aria-label="물리 변수 조절 슬라이더">
+      <!-- 중력 -->
+      <div class="control-item">
+        <div class="control-header">
+          <span class="control-name">중력 (Gravity)</span>
+          <span class="control-val" id="valGravity">2600 px/s²</span>
+        </div>
+        <input type="range" id="sliderGravity" min="600" max="4800" step="50" value="2600">
+        <span class="control-sub">클수록 빠르게 아래로 끌어당겨 묵직해집니다.</span>
+      </div>
+
+      <!-- 점프 힘 -->
+      <div class="control-item">
+        <div class="control-header">
+          <span class="control-name">점프 힘 (Jump Force)</span>
+          <span class="control-val" id="valJumpForce">840 px/s</span>
+        </div>
+        <input type="range" id="sliderJumpForce" min="350" max="1400" step="10" value="840">
+        <span class="control-sub">바닥을 박차고 솟구치는 초기 수직 속도입니다.</span>
+      </div>
+
+      <!-- 공중 조작 -->
+      <div class="control-item">
+        <div class="control-header">
+          <span class="control-name">공중 조작 (Air Control)</span>
+          <span class="control-val" id="valAirControl">85 %</span>
+        </div>
+        <input type="range" id="sliderAirControl" min="10" max="100" step="5" value="85">
+        <span class="control-sub">공중에서 좌우 이동 방향을 틀 수 있는 민첩성입니다. (←/→ 키 지원)</span>
+      </div>
+
+      <!-- 최대 낙하 속도 -->
+      <div class="control-item">
+        <div class="control-header">
+          <span class="control-name">최대 낙하 속도 (Max Fall)</span>
+          <span class="control-val" id="valMaxFall">980 px/s</span>
+        </div>
+        <input type="range" id="sliderMaxFall" min="300" max="1800" step="20" value="980">
+        <span class="control-sub">추락할 때 속도가 무한정 빨라지지 않도록 제한합니다.</span>
+      </div>
+
+      <!-- 코요테 타임 -->
+      <div class="control-item" style="grid-column: 1 / -1;">
+        <div class="control-header">
+          <span class="control-name">코요테 타임 (Coyote Time)</span>
+          <span class="control-val" id="valCoyote">0.12 초</span>
+        </div>
+        <input type="range" id="sliderCoyote" min="0" max="0.35" step="0.01" value="0.12">
+        <span class="control-sub">발판이나 장애물 끝에서 떨어진 직후에도 점프 입력을 허용해 주는 유예 시간입니다.</span>
+      </div>
+    </section>
+
+    <!-- 5. 계산식 보기 접기 영역 -->
+    <details class="formula-box">
+      <summary>계산식 보기 (매 프레임 물리 업데이트 규칙)</summary>
+      <div class="formula-content">
+        <p>이 시뮬레이터는 매 프레임 경과 시간(<strong>dt</strong>)마다 아래 수식으로 캐릭터의 위치와 속도를 계산합니다.</p>
+        <div class="code-block">
+1. 중력 가속 적용:
+   vy = min(vy + gravity * dt, maxFallSpeed)
+
+2. 가변 점프 높이 (버튼 조기 해제 시 상승 억제):
+   if (상승 중: vy &lt; 0) and (점프 버튼을 뗌):
+       vy = vy * 0.52   // 위쪽 속도를 절반 가까이 줄여 점프를 짧게 끊음
+
+3. 위치 적분 및 최고 높이·체공 시간 기록:
+   y = y + vy * dt
+   x = x + vx * dt      // 공중에서는 airControl 비율만큼 가감속
+   최고 높이(m) = (기준 바닥 Y - 현재 Y) / 100
+   체공 시간(s) = 지면을 떠난 순간부터 다시 닿을 때까지 누적된 dt
+        </div>
+      </div>
+    </details>
+
+    <!-- 6. 하단 안내 문구 -->
+    <footer class="ai-footer">
+      이 시뮬레이터는 AI의 도움을 받아 만들었습니다
+    </footer>
+  </main>
+
+  <!-- 알림 토스트 -->
+  <div class="toast-msg" id="toastMsg">카드 그림이 저장되었습니다!</div>
+
+  <script>
+    (function() {
+      // ==========================================
+      // 1. 상태 및 프리셋 데이터 정의
+      // ==========================================
+      const PRESETS = {
+        floaty: {
+          name: '둥실둥실',
+          gravity: 1150,
+          jumpForce: 680,
+          airControl: 95,
+          maxFall: 460,
+          coyote: 0.22
+        },
+        heavy: {
+          name: '묵직함',
+          gravity: 3900,
+          jumpForce: 940,
+          airControl: 45,
+          maxFall: 1500,
+          coyote: 0.05
+        },
+        snappy: {
+          name: '경쾌함',
+          gravity: 2600,
+          jumpForce: 840,
+          airControl: 85,
+          maxFall: 980,
+          coyote: 0.12
+        }
+      };
+
+      // 현재 물리 파라미터 (초기값: 경쾌함)
+      const params = { ...PRESETS.snappy };
+      let currentPresetKey = 'snappy';
+
+      // DOM 요소 참조
+      const canvas = document.getElementById('simCanvas');
+      const ctx = canvas.getContext('2d');
+      const hudMaxHeight = document.getElementById('hudMaxHeight');
+      const hudAirTime = document.getElementById('hudAirTime');
+      const toastMsg = document.getElementById('toastMsg');
+
+      const sliders = {
+        gravity: document.getElementById('sliderGravity'),
+        jumpForce: document.getElementById('sliderJumpForce'),
+        airControl: document.getElementById('sliderAirControl'),
+        maxFall: document.getElementById('sliderMaxFall'),
+        coyote: document.getElementById('sliderCoyote')
+      };
+
+      const labels = {
+        gravity: document.getElementById('valGravity'),
+        jumpForce: document.getElementById('valJumpForce'),
+        airControl: document.getElementById('valAirControl'),
+        maxFall: document.getElementById('valMaxFall'),
+        coyote: document.getElementById('valCoyote')
+      };
+
+      const presetButtons = document.querySelectorAll('[data-preset]');
+
+      // ==========================================
+      // 2. 캔버스 크기 및 논리 좌표 설정
+      // ==========================================
+      let logicalWidth = 800;
+      let logicalHeight = 320;
+      let groundY = 268;
+
+      // 장애물 (중앙 우측에 배치된 네온 블록)
+      const obstacle = {
+        x: 0,
+        y: 0,
+        w: 58,
+        h: 64
+      };
+
+      // 캐릭터 상태
+      const player = {
+        x: 140,
+        y: 268,
+        w: 32,
+        h: 36,
+        vx: 0,
+        vy: 0,
+        onGround: true,
+        coyoteTimer: 0,
+        jumpBufferTimer: 0,
+        isJumpHeld: false,
+        jumpCutApplied: false,
+        // 찌그러짐/늘어남 애니메이션 스케일
+        scaleX: 1,
+        scaleY: 1,
+        // 주행 방향 (1: 오른쪽, -1: 왼쪽)
+        autoDir: 1
+      };
+
+      // 궤적 기록 및 측정 수치
+      let currentTrail = [];
+      let pastTrails = []; // 이전 점프 궤적 최대 2개 희미하게 유지
+      let jumpStartY = groundY;
+      let maxHeightMeters = 0;
+      let currentAirTime = 0;
+      let lastCompletedAirTime = 0;
+      let landingParticles = [];
+
+      // 키보드 입력 상태
+      const keys = {
+        left: false,
+        right: false
+      };
+
+      function resizeCanvas() {
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        logicalWidth = Math.max(320, rect.width);
+        logicalHeight = Math.max(260, rect.height);
+        canvas.width = logicalWidth * dpr;
+        canvas.height = logicalHeight * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        groundY = logicalHeight - 48;
+        // 화면 폭에 맞춰 장애물 위치 반응형 조정
+        obstacle.w = logicalWidth < 480 ? 46 : 62;
+        obstacle.h = logicalWidth < 480 ? 56 : 68;
+        obstacle.x = Math.round(logicalWidth * 0.56);
+        obstacle.y = groundY - obstacle.h;
+
+        if (player.onGround && player.y > groundY) {
+          player.y = groundY;
+        }
+        player.x = Math.min(Math.max(player.x, 30), logicalWidth - 30);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+
+      // ==========================================
+      // 3. UI 및 프리셋 동기화
+      // ==========================================
+      function updateLabels() {
+        labels.gravity.textContent = `${params.gravity} px/s²`;
+        labels.jumpForce.textContent = `${params.jumpForce} px/s`;
+        labels.airControl.textContent = `${params.airControl} %`;
+        labels.maxFall.textContent = `${params.maxFall} px/s`;
+        labels.coyote.textContent = `${Number(params.coyote).toFixed(2)} 초`;
+      }
+
+      function applyPreset(key) {
+        const p = PRESETS[key];
+        if (!p) return;
+        currentPresetKey = key;
+        Object.assign(params, p);
+
+        sliders.gravity.value = p.gravity;
+        sliders.jumpForce.value = p.jumpForce;
+        sliders.airControl.value = p.airControl;
+        sliders.maxFall.value = p.maxFall;
+        sliders.coyote.value = p.coyote;
+
+        presetButtons.forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.preset === key);
+        });
+
+        updateLabels();
+        // 프리셋 전환 시 즉시 체감할 수 있도록 자동 시연 점프 트리거
+        triggerDemoJump();
+      }
+
+      function clearPresetHighlight() {
+        currentPresetKey = 'custom';
+        presetButtons.forEach(btn => btn.classList.remove('active'));
+      }
+
+      // 슬라이더 이벤트 연결 (조작 즉시 반영)
+      sliders.gravity.addEventListener('input', (e) => {
+        params.gravity = Number(e.target.value);
+        updateLabels();
+        clearPresetHighlight();
+      });
+
+      sliders.jumpForce.addEventListener('input', (e) => {
+        params.jumpForce = Number(e.target.value);
+        updateLabels();
+        clearPresetHighlight();
+      });
+
+      sliders.airControl.addEventListener('input', (e) => {
+        params.airControl = Number(e.target.value);
+        updateLabels();
+        clearPresetHighlight();
+      });
+
+      sliders.maxFall.addEventListener('input', (e) => {
+        params.maxFall = Number(e.target.value);
+        updateLabels();
+        clearPresetHighlight();
+      });
+
+      sliders.coyote.addEventListener('input', (e) => {
+        params.coyote = Number(e.target.value);
+        updateLabels();
+        clearPresetHighlight();
+      });
+
+      presetButtons.forEach(btn => {
+        btn.addEventListener('click', () => {
+          applyPreset(btn.dataset.preset);
+        });
+      });
+
+      // ==========================================
+      // 4. 점프 입력 처리 (가변 점프 + 코요테 타임)
+      // ==========================================
+      function pressJump() {
+        player.isJumpHeld = true;
+        player.jumpBufferTimer = 0.12; // 선입력 버퍼 0.12초
+        attemptJump();
+      }
+
+      function releaseJump() {
+        player.isJumpHeld = false;
+        // 위로 올라가는 중(vy < 0)에 버튼을 떼면 점프를 짧게 끊음
+        if (player.vy < -80 && !player.jumpCutApplied) {
+          player.vy *= 0.52;
+          player.jumpCutApplied = true;
+        }
+      }
+
+      function attemptJump() {
+        // 바닥에 있거나 코요테 타임 이내일 때 점프 허용
+        if (player.onGround || player.coyoteTimer > 0) {
+          if (currentTrail.length > 2) {
+            pastTrails.push([...currentTrail]);
+            if (pastTrails.length > 2) pastTrails.shift();
+          }
+          currentTrail = [{ x: player.x, y: player.y - player.h * 0.5 }];
+
+          player.vy = -params.jumpForce;
+          player.onGround = false;
+          player.coyoteTimer = 0;
+          player.jumpBufferTimer = 0;
+          player.jumpCutApplied = false;
+
+          // 도약 시 세로로 길쭉하게 늘어나는 탄성 연출
+          player.scaleX = 0.76;
+          player.scaleY = 1.28;
+
+          jumpStartY = player.y;
+          maxHeightMeters = 0;
+          currentAirTime = 0;
+        }
+      }
+
+      // 프리셋 변경 시 즉시 변화를 보여주는 시범 점프
+      function triggerDemoJump() {
+        if (!player.onGround) {
+          player.y = groundY;
+          player.vy = 0;
+          player.onGround = true;
+        }
+        player.isJumpHeld = true;
+        attemptJump();
+        // 0.28초 동안 버튼을 누른 것처럼 유지해 풀 점프 궤적 표시
+        setTimeout(() => {
+          player.isJumpHeld = false;
+        }, 280);
+      }
+
+      // 키보드 이벤트 (스페이스바, 위쪽 화살표, 좌우 방향키)
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+          // 슬라이더 포커스 중 스페이스바가 기본 동작하지 않도록 방지
+          if (document.activeElement && document.activeElement.tagName === 'INPUT') {
+            document.activeElement.blur();
+          }
+          e.preventDefault();
+          if (!e.repeat) pressJump();
+        } else if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+          keys.left = true;
+        } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+          keys.right = true;
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+          releaseJump();
+        } else if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+          keys.left = false;
+        } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+          keys.right = false;
+        }
+      });
+
+      // 캔버스 터치/마우스 누르기 점프 (가변 점프 지원)
+      canvas.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        pressJump();
+      });
+      window.addEventListener('pointerup', () => {
+        if (player.isJumpHeld) releaseJump();
+      });
+
+      // 하단 모바일 점프 단추
+      const btnJumpTouch = document.getElementById('btnJumpTouch');
+      btnJumpTouch.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        pressJump();
+      });
+
+      // 초기화 단추
+      document.getElementById('btnResetTrail').addEventListener('click', () => {
+        currentTrail = [];
+        pastTrails = [];
+        player.x = Math.round(logicalWidth * 0.22);
+        player.y = groundY;
+        player.vx = 0;
+        player.vy = 0;
+        player.onGround = true;
+        player.autoDir = 1;
+        maxHeightMeters = 0;
+        currentAirTime = 0;
+        lastCompletedAirTime = 0;
+        updateHud();
+        showToast('위치와 궤적을 초기화했습니다.');
+      });
+
+      // ==========================================
+      // 5. 물리 시뮬레이션 루프 (매 프레임 계산)
+      // ==========================================
+      function spawnLandingParticles(x, y) {
+        for (let i = 0; i < 8; i++) {
+          const angle = Math.PI + (Math.random() * Math.PI);
+          const speed = 50 + Math.random() * 120;
+          landingParticles.push({
+            x: x + (Math.random() - 0.5) * 20,
+            y: y - 2,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed * 0.5 - 20,
+            life: 1.0,
+            size: 2.5 + Math.random() * 2.5
+          });
+        }
+      }
+
+      function updatePhysics(dt) {
+        // 1) 수평 이동 (수동 키 입력이 없으면 장애물을 향해 왕복 순찰하며 점프 테스트)
+        const baseSpeed = 240;
+        let moveInput = 0;
+
+        if (keys.left) moveInput -= 1;
+        if (keys.right) moveInput += 1;
+
+        if (moveInput === 0) {
+          // 자동 왕복 주행 (좌우 여백 안에서 부드럽게 왕복)
+          const leftBound = Math.max(46, logicalWidth * 0.14);
+          const rightBound = Math.min(logicalWidth - 46, logicalWidth * 0.86);
+          if (player.x >= rightBound) player.autoDir = -1;
+          if (player.x <= leftBound) player.autoDir = 1;
+          moveInput = player.autoDir * 0.85;
+        } else {
+          player.autoDir = moveInput > 0 ? 1 : -1;
+        }
+
+        const targetVx = moveInput * baseSpeed;
+        // 공중 조작(Air Control) 비율에 따라 공중 가속도 제한
+        const accel = player.onGround ? 2400 : 2400 * (params.airControl / 100);
+        if (player.vx < targetVx) {
+          player.vx = Math.min(targetVx, player.vx + accel * dt);
+        } else if (player.vx > targetVx) {
+          player.vx = Math.max(targetVx, player.vx - accel * dt);
+        }
+
+        // 2) 코요테 타임 및 점프 버퍼 감소
+        if (player.onGround) {
+          player.coyoteTimer = params.coyote;
+        } else {
+          player.coyoteTimer = Math.max(0, player.coyoteTimer - dt);
+        }
+
+        if (player.jumpBufferTimer > 0) {
+          player.jumpBufferTimer = Math.max(0, player.jumpBufferTimer - dt);
+          attemptJump();
+        }
+
+        // 3) 중력 적용 및 최대 낙하 속도 제한
+        if (!player.onGround) {
+          player.vy = Math.min(player.vy + params.gravity * dt, params.maxFall);
+          currentAirTime += dt;
+        }
+
+        // 4) 이전 위치 저장 후 이동 적용
+        const prevX = player.x;
+        const prevY = player.y;
+
+        player.x += player.vx * dt;
+        player.y += player.vy * dt;
+
+        // 화면 좌우 경계 제한
+        const halfW = player.w * 0.5;
+        if (player.x < halfW + 12) {
+          player.x = halfW + 12;
+          player.vx = 0;
+          player.autoDir = 1;
+        } else if (player.x > logicalWidth - halfW - 12) {
+          player.x = logicalWidth - halfW - 12;
+          player.vx = 0;
+          player.autoDir = -1;
+        }
+
+        // 5) 장애물 충돌 판정 (위쪽 착지 및 좌우 측면 막힘)
+        const obsLeft = obstacle.x;
+        const obsRight = obstacle.x + obstacle.w;
+        const obsTop = obstacle.y;
+
+        const playerLeft = player.x - halfW;
+        const playerRight = player.x + halfW;
+        const playerTop = player.y - player.h;
+
+        let landedThisFrame = false;
+
+        // 장애물 윗면 착지 판정
+        if (
+          player.vy >= 0 &&
+          prevY <= obsTop + 6 &&
+          player.y >= obsTop &&
+          playerRight > obsLeft + 4 &&
+          playerLeft < obsRight - 4
+        ) {
+          player.y = obsTop;
+          landedThisFrame = !player.onGround;
+          player.vy = 0;
+          player.onGround = true;
+        } else if (player.y < groundY) {
+          // 장애물 위가 아니면 공중 상태로 전환 (코요테 타임 작동 시작)
+          if (player.onGround) {
+            player.onGround = false;
+            jumpStartY = player.y;
+          }
+        }
+
+        // 장애물 좌우 측면 충돌 (벽에 부딪히면 반대로 방향 전환)
+        if (player.y > obsTop + 6 && playerTop < groundY - 2) {
+          if (prevX + halfW <= obsLeft + 2 && playerRight > obsLeft) {
+            player.x = obsLeft - halfW;
+            player.vx = 0;
+            player.autoDir = -1;
+          } else if (prevX - halfW >= obsRight - 2 && playerLeft < obsRight) {
+            player.x = obsRight + halfW;
+            player.vx = 0;
+            player.autoDir = 1;
+          }
+        }
+
+        // 6) 메인 바닥 착지 판정
+        if (player.y >= groundY) {
+          player.y = groundY;
+          if (!player.onGround) {
+            landedThisFrame = true;
+          }
+          player.vy = 0;
+          player.onGround = true;
+        }
+
+        // 착지 순간 스쿼시(찌그러짐) 및 파티클 효과
+        if (landedThisFrame) {
+          player.scaleX = 1.34;
+          player.scaleY = 0.68;
+          lastCompletedAirTime = currentAirTime;
+          spawnLandingParticles(player.x, player.y);
+          // 착지 지점을 궤적 끝에 추가
+          currentTrail.push({ x: player.x, y: player.y - player.h * 0.5 });
+        }
+
+        // 7) 스케일 스프링 복원 (찌그러졌다가 자연스럽게 펴짐)
+        const springSpeed = 14;
+        player.scaleX += (1 - player.scaleX) * Math.min(1, springSpeed * dt);
+        player.scaleY += (1 - player.scaleY) * Math.min(1, springSpeed * dt);
+
+        // 8) 최고 높이 및 체공 시간 실시간 갱신
+        if (!player.onGround) {
+          const heightPx = Math.max(0, groundY - player.y);
+          const heightM = heightPx / 100;
+          if (heightM > maxHeightMeters) {
+            maxHeightMeters = heightM;
+          }
+          // 일정 간격으로 궤적 점 추가
+          const lastPt = currentTrail[currentTrail.length - 1];
+          const cx = player.x;
+          const cy = player.y - player.h * 0.5;
+          if (!lastPt || Math.hypot(cx - lastPt.x, cy - lastPt.y) > 9) {
+            currentTrail.push({ x: cx, y: cy });
+          }
+        }
+
+        // 파티클 업데이트
+        for (let i = landingParticles.length - 1; i >= 0; i--) {
+          const pt = landingParticles[i];
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+          pt.vy += 400 * dt;
+          pt.life -= dt * 2.6;
+          if (pt.life <= 0) landingParticles.splice(i, 1);
+        }
+
+        updateHud();
+      }
+
+      function updateHud() {
+        hudMaxHeight.textContent = `${maxHeightMeters.toFixed(2)} m`;
+        const displayTime = player.onGround ? lastCompletedAirTime : currentAirTime;
+        hudAirTime.textContent = `${displayTime.toFixed(2)} 초`;
+      }
+
+      // ==========================================
+      // 6. 2D 네온 그래픽 렌더링
+      // ==========================================
+      function drawScene(targetCtx, width, height, isExportCard = false) {
+        // 배경 그라데이션
+        const bgGrad = targetCtx.createLinearGradient(0, 0, 0, height);
+        bgGrad.addColorStop(0, '#060b16');
+        bgGrad.addColorStop(1, '#0c162b');
+        targetCtx.fillStyle = bgGrad;
+        targetCtx.fillRect(0, 0, width, height);
+
+        // 눈금 그리드 (1m = 100px 기준 높이 눈금)
+        targetCtx.strokeStyle = 'rgba(46, 119, 200, 0.14)';
+        targetCtx.lineWidth = 1;
+        const gridStep = 50; // 0.5m 간격
+        for (let x = 0; x < width; x += gridStep) {
+          targetCtx.beginPath();
+          targetCtx.moveTo(x, 0);
+          targetCtx.lineTo(x, groundY);
+          targetCtx.stroke();
+        }
+        for (let y = groundY - gridStep; y > 20; y -= gridStep) {
+          targetCtx.beginPath();
+          targetCtx.moveTo(0, y);
+          targetCtx.lineTo(width, y);
+          targetCtx.stroke();
+
+          // 미터 눈금 텍스트
+          const meters = ((groundY - y) / 100).toFixed(1);
+          if (Number(meters) % 1 === 0) {
+            targetCtx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+            targetCtx.font = '11px sans-serif';
+            targetCtx.fillText(`${meters}m`, 10, y - 4);
+          }
+        }
+
+        // 최고 높이 점선 가이드라인
+        if (maxHeightMeters > 0.05) {
+          const peakY = groundY - maxHeightMeters * 100 - player.h * 0.5;
+          if (peakY > 24 && peakY < groundY) {
+            targetCtx.save();
+            targetCtx.setLineDash([4, 4]);
+            targetCtx.strokeStyle = 'rgba(56, 189, 248, 0.38)';
+            targetCtx.lineWidth = 1;
+            targetCtx.beginPath();
+            targetCtx.moveTo(45, peakY);
+            targetCtx.lineTo(width - 16, peakY);
+            targetCtx.stroke();
+            targetCtx.restore();
+          }
+        }
+
+        // 이전 점프 궤적 (희미한 점선)
+        pastTrails.forEach((trail, idx) => {
+          if (trail.length < 2) return;
+          targetCtx.save();
+          targetCtx.setLineDash([5, 6]);
+          targetCtx.strokeStyle = idx === 0 ? 'rgba(46, 119, 200, 0.25)' : 'rgba(56, 189, 248, 0.42)';
+          targetCtx.lineWidth = 2;
+          targetCtx.beginPath();
+          targetCtx.moveTo(trail[0].x, trail[0].y);
+          for (let i = 1; i < trail.length; i++) {
+            targetCtx.lineTo(trail[i].x, trail[i].y);
+          }
+          targetCtx.stroke();
+          targetCtx.restore();
+        });
+
+        // 현재 점프 궤적 (네온 점선 + 노드 포인트)
+        if (currentTrail.length > 1) {
+          targetCtx.save();
+          targetCtx.setLineDash([6, 5]);
+          targetCtx.strokeStyle = '#38bdf8';
+          targetCtx.lineWidth = 2.6;
+          targetCtx.shadowColor = '#2E77C8';
+          targetCtx.shadowBlur = 10;
+          targetCtx.beginPath();
+          targetCtx.moveTo(currentTrail[0].x, currentTrail[0].y);
+          for (let i = 1; i < currentTrail.length; i++) {
+            targetCtx.lineTo(currentTrail[i].x, currentTrail[i].y);
+          }
+          targetCtx.stroke();
+
+          // 궤적 포인트 도트
+          targetCtx.setLineDash([]);
+          targetCtx.fillStyle = '#e0f2fe';
+          for (let i = 0; i < currentTrail.length; i += 2) {
+            targetCtx.beginPath();
+            targetCtx.arc(currentTrail[i].x, currentTrail[i].y, 2.2, 0, Math.PI * 2);
+            targetCtx.fill();
+          }
+          targetCtx.restore();
+        }
+
+        // 바닥 플랫폼 렌더링
+        targetCtx.fillStyle = '#0f1b33';
+        targetCtx.fillRect(0, groundY, width, height - groundY);
+
+        targetCtx.save();
+        targetCtx.strokeStyle = '#2E77C8';
+        targetCtx.lineWidth = 3;
+        targetCtx.shadowColor = '#2E77C8';
+        targetCtx.shadowBlur = 12;
+        targetCtx.beginPath();
+        targetCtx.moveTo(0, groundY);
+        targetCtx.lineTo(width, groundY);
+        targetCtx.stroke();
+        targetCtx.restore();
+
+        // 장애물 렌더링 (네온 박스 + 대각선 해치)
+        targetCtx.save();
+        targetCtx.fillStyle = 'rgba(244, 63, 94, 0.16)';
+        targetCtx.strokeStyle = '#fb7185';
+        targetCtx.lineWidth = 2.2;
+        targetCtx.shadowColor = 'rgba(244, 63, 94, 0.55)';
+        targetCtx.shadowBlur = 12;
+
+        roundRectPath(targetCtx, obstacle.x, obstacle.y, obstacle.w, obstacle.h, 6);
+        targetCtx.fill();
+        targetCtx.stroke();
+
+        // 장애물 내부 장식선
+        targetCtx.shadowBlur = 0;
+        targetCtx.strokeStyle = 'rgba(251, 113, 133, 0.35)';
+        targetCtx.lineWidth = 1.2;
+        targetCtx.beginPath();
+        targetCtx.moveTo(obstacle.x + 8, obstacle.y + 8);
+        targetCtx.lineTo(obstacle.x + obstacle.w - 8, obstacle.y + obstacle.h - 8);
+        targetCtx.moveTo(obstacle.x + obstacle.w - 8, obstacle.y + 8);
+        targetCtx.lineTo(obstacle.x + 8, obstacle.y + obstacle.h - 8);
+        targetCtx.stroke();
+        targetCtx.restore();
+
+        // 착지 스파크 파티클
+        landingParticles.forEach(pt => {
+          targetCtx.save();
+          targetCtx.globalAlpha = Math.max(0, pt.life);
+          targetCtx.fillStyle = '#38bdf8';
+          targetCtx.beginPath();
+          targetCtx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+          targetCtx.fill();
+          targetCtx.restore();
+        });
+
+        // 캐릭터 렌더링 (발바닥 기준 스쿼시 & 스트레치 적용)
+        targetCtx.save();
+        targetCtx.translate(player.x, player.y);
+        targetCtx.scale(player.scaleX, player.scaleY);
+
+        const drawW = player.w;
+        const drawH = player.h;
+
+        // 캐릭터 네온 글로우 몸체
+        targetCtx.fillStyle = '#2E77C8';
+        targetCtx.strokeStyle = '#7dd3fc';
+        targetCtx.lineWidth = 2.4;
+        targetCtx.shadowColor = '#38bdf8';
+        targetCtx.shadowBlur = 14;
+
+        roundRectPath(targetCtx, -drawW * 0.5, -drawH, drawW, drawH, 8);
+        targetCtx.fill();
+        targetCtx.stroke();
+
+        // 캐릭터 바이저(눈) - 진행 방향을 바라봄
+        targetCtx.shadowBlur = 0;
+        targetCtx.fillStyle = '#ffffff';
+        const eyeOffsetX = player.autoDir > 0 ? 4 : -10;
+        roundRectPath(targetCtx, eyeOffsetX, -drawH + 9, 7, 6, 2);
+        targetCtx.fill();
+
+        // 코요테 타임 잔여 표시 (공중에 뜬 직후 유예 시간 시각화)
+        if (!player.onGround && player.coyoteTimer > 0 && player.vy > 0) {
+          targetCtx.strokeStyle = '#fbbf24';
+          targetCtx.lineWidth = 2;
+          targetCtx.beginPath();
+          targetCtx.moveTo(-drawW * 0.4, 4);
+          targetCtx.lineTo(drawW * 0.4, 4);
+          targetCtx.stroke();
+        }
+
+        targetCtx.restore();
+      }
+
+      function roundRectPath(c, x, y, w, h, r) {
+        c.beginPath();
+        c.moveTo(x + r, y);
+        c.arcTo(x + w, y, x + w, y + h, r);
+        c.arcTo(x + w, y + h, x, y + h, r);
+        c.arcTo(x, y + h, x, y, r);
+        c.arcTo(x, y, x + w, y, r);
+        c.closePath();
+      }
+
+      // ==========================================
+      // 7. 결과 카드 그림(PNG) 저장 기능
+      // ==========================================
+      document.getElementById('btnSavePng').addEventListener('click', () => {
+        const cardW = 840;
+        const cardH = 520;
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = cardW;
+        offCanvas.height = cardH;
+        const oCtx = offCanvas.getContext('2d');
+
+        // 카드 전체 배경
+        oCtx.fillStyle = '#070b14';
+        oCtx.fillRect(0, 0, cardW, cardH);
+
+        // 상단 타이틀 바
+        oCtx.fillStyle = '#0d1526';
+        oCtx.fillRect(0, 0, cardW, 64);
+        oCtx.strokeStyle = '#2E77C8';
+        oCtx.lineWidth = 2;
+        oCtx.strokeRect(1, 1, cardW - 2, cardH - 2);
+
+        oCtx.fillStyle = '#ffffff';
+        oCtx.font = 'bold 22px sans-serif';
+        oCtx.fillText('게임 점프 물리 시뮬레이터 — 손맛 설정 카드', 24, 40);
+
+        const presetTitle = PRESETS[currentPresetKey] ? PRESETS[currentPresetKey].name : '사용자 맞춤';
+        oCtx.fillStyle = '#38bdf8';
+        oCtx.font = 'bold 16px sans-serif';
+        oCtx.textAlign = 'right';
+        oCtx.fillText(`프리셋: ${presetTitle}`, cardW - 24, 39);
+        oCtx.textAlign = 'left';
+
+        // 현재 시뮬레이션 화면 캡처 삽입
+        const stageY = 74;
+        const stageH = 290;
+        oCtx.drawImage(canvas, 16, stageY, cardW - 32, stageH);
+        oCtx.strokeStyle = 'rgba(46, 119, 200, 0.6)';
+        oCtx.lineWidth = 1.5;
+        oCtx.strokeRect(16, stageY, cardW - 32, stageH);
+
+        // 하단 수치 요약 카드 영역
+        const statsY = 380;
+        oCtx.fillStyle = '#121d33';
+        roundRectPath(oCtx, 16, statsY, cardW - 32, 116, 12);
+        oCtx.fill();
+        oCtx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+        oCtx.stroke();
+
+        const displayTime = player.onGround ? lastCompletedAirTime : currentAirTime;
+        const items = [
+          { label: '최고 높이', val: `${maxHeightMeters.toFixed(2)} m`, color: '#38bdf8' },
+          { label: '체공 시간', val: `${displayTime.toFixed(2)} 초`, color: '#fbbf24' },
+          { label: '중력', val: `${params.gravity} px/s²`, color: '#e2e8f0' },
+          { label: '점프 힘', val: `${params.jumpForce} px/s`, color: '#e2e8f0' },
+          { label: '공중 조작', val: `${params.airControl} %`, color: '#e2e8f0' },
+          { label: '최대 낙하 / 코요테', val: `${params.maxFall} / ${Number(params.coyote).toFixed(2)}s`, color: '#e2e8f0' }
+        ];
+
+        const colW = (cardW - 64) / 3;
+        items.forEach((item, idx) => {
+          const col = idx % 3;
+          const row = Math.floor(idx / 3);
+          const ix = 32 + col * colW;
+          const iy = statsY + 28 + row * 48;
+
+          oCtx.fillStyle = '#94a3b8';
+          oCtx.font = '13px sans-serif';
+          oCtx.fillText(item.label, ix, iy);
+
+          oCtx.fillStyle = item.color;
+          oCtx.font = 'bold 17px sans-serif';
+          oCtx.fillText(item.val, ix, iy + 21);
+        });
+
+        // PNG 다운로드 실행
+        try {
+          const link = document.createElement('a');
+          link.download = `jump-physics-${Date.now()}.png`;
+          link.href = offCanvas.toDataURL('image/png');
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          showToast('현재 설정과 궤적을 PNG 카드 그림으로 저장했습니다!');
+        } catch (err) {
+          showToast('이미지 저장 중 오류가 발생했습니다.');
+        }
+      });
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastMsg.textContent = msg;
+        toastMsg.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastMsg.classList.remove('show');
+        }, 2400);
+      }
+
+      // ==========================================
+      // 8. 메인 애니메이션 루프 시작
+      // ==========================================
+      let lastTimestamp = 0;
+      function mainLoop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        // 프레임 드랍 시 물리 튕김 방지를 위해 dt 최대 0.05초로 제한
+        const dt = Math.min((timestamp - lastTimestamp) / 1000, 0.05);
+        lastTimestamp = timestamp;
+
+        updatePhysics(dt);
+        drawScene(ctx, logicalWidth, logicalHeight);
+
+        requestAnimationFrame(mainLoop);
+      }
+
+      window.onload = function() {
+        resizeCanvas();
+        player.x = Math.round(logicalWidth * 0.22);
+        player.y = groundY;
+        applyPreset('snappy'); // 처음 열면 「경쾌함」 프리셋 적용
+        requestAnimationFrame(mainLoop);
+      };
+    })();
+  </script>
+</body>
+</html>
